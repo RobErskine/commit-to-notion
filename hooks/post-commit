@@ -1,0 +1,65 @@
+#!/bin/bash
+#
+# Global post-commit hook that tracks all commits to Notion database
+# This hook runs after every commit in any repository
+#
+
+# Debug logging
+echo "[$(date)] Hook called in $(pwd)" >> ~/.git-hooks/debug.log
+
+# Source environment variables from shell config files
+# This ensures GUI apps like Fork can access the variables
+if [ -f ~/.zshrc ]; then
+    source ~/.zshrc 2>/dev/null || true
+fi
+if [ -f ~/.bashrc ]; then
+    source ~/.bashrc 2>/dev/null || true
+fi
+if [ -f ~/.profile ]; then
+    source ~/.profile 2>/dev/null || true
+fi
+
+# Also source our dedicated config file as a reliable fallback
+if [ -f ~/.git-hooks/notion-config.sh ]; then
+    source ~/.git-hooks/notion-config.sh 2>/dev/null || true
+fi
+
+# Get commit information
+COMMIT_HASH=$(git rev-parse HEAD)
+COMMIT_MESSAGE=$(git log -1 --pretty=%B | tr '\n' ' ' | sed 's/  */ /g' | sed 's/^ *//;s/ *$//')
+
+# Get repository information
+REPO_PATH=$(git rev-parse --show-toplevel)
+REPO_NAME=$(basename "$REPO_PATH")
+
+# Debug: Log environment status
+echo "[$(date)] NOTION_API_TOKEN set: $([[ -n "$NOTION_API_TOKEN" ]] && echo 'YES' || echo 'NO')" >> ~/.git-hooks/debug.log
+echo "[$(date)] NOTION_DATABASE_ID set: $([[ -n "$NOTION_DATABASE_ID" ]] && echo 'YES' || echo 'NO')" >> ~/.git-hooks/debug.log
+
+# Only proceed if we have the required environment variable
+if [ -z "$NOTION_API_TOKEN" ]; then
+    echo "[Git Hook] Warning: NOTION_API_TOKEN not set, skipping Notion logging"
+    echo "[$(date)] ERROR: NOTION_API_TOKEN not available" >> ~/.git-hooks/debug.log
+    exit 0
+fi
+
+# Check if Python is available
+if ! command -v python3 &> /dev/null; then
+    echo "[Git Hook] Warning: python3 not found, skipping Notion logging"
+    exit 0
+fi
+
+# Check if requests module is available
+if ! python3 -c "import requests" 2>/dev/null; then
+    echo "[Git Hook] Warning: Python requests module not available, skipping Notion logging"
+    exit 0
+fi
+
+# Call the Python script to handle Notion integration
+# Run in background so commit doesn't wait for network operations
+{
+    python3 ~/.git-hooks/send-to-notion.py "$COMMIT_HASH" "$COMMIT_MESSAGE" "$REPO_NAME" "$REPO_PATH"
+} &
+
+# Always exit successfully so commits don't fail if something goes wrong
+exit 0
